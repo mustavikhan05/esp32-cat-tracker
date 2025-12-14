@@ -89,74 +89,149 @@ void motionTask(void *parameter) {
 
 void wifiTask(void *parameter) {
   Serial.println("[WiFi Task] Started");
+
+  // NEW: guard flag to prevent overlapping WiFi.begin()
+  bool wifiConnecting = false;
+
   while (true) {
+
+    /* =======================
+       WIFI CONNECTION HANDLING
+       ======================= */
+
+    // WRONG: This block runs even while WiFi is already connecting
+    /*
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("[WiFi] Reconnecting...");
       WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    }
+    */
+
+    // CORRECT: Only attempt connection if NOT already connecting
+    if (WiFi.status() != WL_CONNECTED && !wifiConnecting) {
+
+      wifiConnecting = true;
+      Serial.println("[WiFi] Connecting...");
+
+      // WRONG: disconnect without clearing state
+      // WiFi.disconnect();
+
+      // CORRECT: fully clear previous connection state
+      WiFi.disconnect(true);
+      vTaskDelay(pdMS_TO_TICKS(200));
+
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
       int attempts = 0;
       while (WiFi.status() != WL_CONNECTED && attempts < 20) {
-        delay(500);
+        vTaskDelay(pdMS_TO_TICKS(500));
         Serial.print(".");
         attempts++;
       }
+
       if (WiFi.status() == WL_CONNECTED) {
-        Serial.printf("\n[WiFi] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+        Serial.printf("\n[WiFi] Connected! IP: %s\n",
+                      WiFi.localIP().toString().c_str());
       } else {
         Serial.println("\n[WiFi] Failed");
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        continue;
       }
+
+      wifiConnecting = false;
     }
+
+    // If still not connected, wait before retrying
+    if (WiFi.status() != WL_CONNECTED) {
+      vTaskDelay(pdMS_TO_TICKS(5000));
+      continue;
+    }
+
+    /* =======================
+       JSON PAYLOAD BUILD
+       ======================= */
+
     StaticJsonDocument<JSON_BUFFER_SIZE> doc;
+
     if (xSemaphoreTake(gpsMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
       if (currentGPS.valid) {
-        doc["latitude"] = currentGPS.latitude;
+        doc["latitude"]  = currentGPS.latitude;
         doc["longitude"] = currentGPS.longitude;
-        doc["altitude"] = currentGPS.altitude;
-        doc["speed"] = currentGPS.speed;
+        doc["altitude"]  = currentGPS.altitude;
+        doc["speed"]     = currentGPS.speed;
       }
       xSemaphoreGive(gpsMutex);
     }
+
     if (xSemaphoreTake(motionMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
       doc["motion_detected"] = currentMotion.motionDetected;
       doc["accel_x"] = currentMotion.accelX;
       doc["accel_y"] = currentMotion.accelY;
       doc["accel_z"] = currentMotion.accelZ;
-      doc["gyro_x"] = currentMotion.gyroX;
-      doc["gyro_y"] = currentMotion.gyroY;
-      doc["gyro_z"] = currentMotion.gyroZ;
+      doc["gyro_x"]  = currentMotion.gyroX;
+      doc["gyro_y"]  = currentMotion.gyroY;
+      doc["gyro_z"]  = currentMotion.gyroZ;
       xSemaphoreGive(motionMutex);
     }
+
     doc["timestamp"] = millis();
     doc["device_id"] = "cat_collar_001";
+
+    /* =======================
+       DATA UPLOAD
+       ======================= */
+
     if (currentGPS.valid) {
+
       HTTPClient http;
+
+      // WRONG: No timeout protection
+      // http.begin(SERVER_URL);
+
+      // CORRECT: set timeout to avoid blocking task forever
       http.begin(SERVER_URL);
+      http.setTimeout(5000);
       http.addHeader("Content-Type", "application/json");
+
       String jsonString;
       serializeJson(doc, jsonString);
+
       int httpCode = http.POST(jsonString);
+
       if (httpCode > 0) {
         Serial.printf("[WiFi] Upload OK! Code: %d\n", httpCode);
       } else {
-        Serial.printf("[WiFi] Upload failed: %s\n", http.errorToString(httpCode).c_str());
+        Serial.printf("[WiFi] Upload failed: %s\n",
+                      http.errorToString(httpCode).c_str());
       }
+
       http.end();
 
-      // Check for remote commands from server
+      /* =======================
+         REMOTE COMMAND CHECK
+         ======================= */
+
       HTTPClient httpCmd;
+
+      // WRONG: No timeout
+      // httpCmd.begin(COMMAND_URL);
+
+      // CORRECT: add timeout
       httpCmd.begin(COMMAND_URL);
+      httpCmd.setTimeout(3000);
+
       int cmdCode = httpCmd.GET();
       if (cmdCode == 200) {
         String response = httpCmd.getString();
-        if (response.indexOf("\"buzzer\"") > 0) {
+        if (response.indexOf("\"buzzer\"") >= 0) {
           Serial.println("[Command] Buzzer triggered remotely!");
           buzzerAlert(1000);
         }
       }
+
       httpCmd.end();
     }
+
+    // Yield properly to scheduler
     vTaskDelay(pdMS_TO_TICKS(WIFI_UPLOAD_INTERVAL));
   }
 }
