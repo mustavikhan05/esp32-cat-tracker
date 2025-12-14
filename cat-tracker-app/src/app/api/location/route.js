@@ -43,10 +43,11 @@ export async function POST(request) {
     const body = await request.json();
     console.log('Received data from ESP32:', body);
 
-    // Validate required fields
-    if (!body.latitude || !body.longitude) {
+    // Accept data with or without GPS coordinates (motion data is valid without GPS)
+    // Only require that we have some data (timestamp and device_id are always present)
+    if (!body.timestamp || !body.device_id) {
       return NextResponse.json(
-        { error: 'Missing required fields: latitude and longitude' },
+        { error: 'Missing required fields: timestamp and device_id' },
         { status: 400 }
       );
     }

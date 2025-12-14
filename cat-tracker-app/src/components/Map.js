@@ -32,8 +32,11 @@ export default function Map() {
       if (data.success && data.locations.length > 0) {
         setLocations(data.locations);
         setMetadata(data.metadata);
+        // Only update map center if we have GPS coordinates
         const latest = data.locations[data.locations.length - 1];
-        setMapCenter([latest.latitude, latest.longitude]);
+        if (latest.latitude && latest.longitude) {
+          setMapCenter([latest.latitude, latest.longitude]);
+        }
       } else {
         setLocations([]);
         setMetadata(data.metadata);
@@ -106,7 +109,9 @@ export default function Map() {
     }
     return false;
   }).length;
-  const pathCoordinates = locations.map(loc => [loc.latitude, loc.longitude]);
+  const pathCoordinates = locations
+    .filter(loc => loc.latitude && loc.longitude)
+    .map(loc => [loc.latitude, loc.longitude]);
 
   // Format timestamp
   const formatTimestamp = (timestamp) => {
@@ -258,22 +263,34 @@ export default function Map() {
         </div>
 
         {/* Latest Location Info */}
-        {locations.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-gray-200">
-            <p className="text-xs font-semibold text-gray-600 mb-1">Current Location:</p>
-            <p className="text-xs text-gray-700">
-              Lat: {locations[locations.length - 1].latitude.toFixed(6)}
-            </p>
-            <p className="text-xs text-gray-700">
-              Lon: {locations[locations.length - 1].longitude.toFixed(6)}
-            </p>
-            {locations[locations.length - 1].speed !== undefined && (
-              <p className="text-xs text-gray-700">
-                Speed: {locations[locations.length - 1].speed.toFixed(1)} km/h
-              </p>
-            )}
-          </div>
-        )}
+        {locations.length > 0 && (() => {
+          const latest = locations[locations.length - 1];
+          return (
+            <div className="mt-4 pt-3 border-t border-gray-200">
+              <p className="text-xs font-semibold text-gray-600 mb-1">Latest Data:</p>
+              {latest.latitude && latest.longitude ? (
+                <>
+                  <p className="text-xs text-gray-700">
+                    Lat: {latest.latitude.toFixed(6)}
+                  </p>
+                  <p className="text-xs text-gray-700">
+                    Lon: {latest.longitude.toFixed(6)}
+                  </p>
+                  {latest.speed !== undefined && (
+                    <p className="text-xs text-gray-700">
+                      Speed: {latest.speed.toFixed(1)} km/h
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-yellow-600">No GPS coordinates (motion data only)</p>
+              )}
+              {latest.motion_detected && (
+                <p className="text-xs text-orange-600 font-semibold mt-1">🏃 Motion Detected!</p>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Map */}
@@ -297,26 +314,28 @@ export default function Map() {
           />
         )}
 
-        {/* Location markers */}
-        {locations.map((location, index) => {
-          const isLatest = index === locations.length - 1;
-          return (
-            <CircleMarker
-              key={location.id}
-              center={[location.latitude, location.longitude]}
-              radius={isLatest ? 10 : 5}
-              fillColor={isLatest ? '#ff6600' : '#3388ff'}
-              color={isLatest ? '#ff3300' : '#0066ff'}
-              weight={2}
-              fillOpacity={isLatest ? 1 : 0.6}
-            >
-              <Popup>
-                <div className="text-sm">
-                  <p className="font-bold text-base mb-2">
-                    {isLatest ? '📍 Current Position' : `Point ${index + 1}`}
-                  </p>
-                  <p><strong>Lat:</strong> {location.latitude.toFixed(6)}</p>
-                  <p><strong>Lon:</strong> {location.longitude.toFixed(6)}</p>
+        {/* Location markers - only show if GPS coordinates exist */}
+        {(() => {
+          const locationsWithGPS = locations.filter(loc => loc.latitude && loc.longitude);
+          return locationsWithGPS.map((location, index) => {
+            const isLatest = index === locationsWithGPS.length - 1;
+            return (
+              <CircleMarker
+                key={location.id}
+                center={[location.latitude, location.longitude]}
+                radius={isLatest ? 10 : 5}
+                fillColor={isLatest ? '#ff6600' : '#3388ff'}
+                color={isLatest ? '#ff3300' : '#0066ff'}
+                weight={2}
+                fillOpacity={isLatest ? 1 : 0.6}
+              >
+                <Popup>
+                  <div className="text-sm">
+                    <p className="font-bold text-base mb-2">
+                      {isLatest ? '📍 Current Position' : `Point ${index + 1}`}
+                    </p>
+                    <p><strong>Lat:</strong> {location.latitude.toFixed(6)}</p>
+                    <p><strong>Lon:</strong> {location.longitude.toFixed(6)}</p>
                   {location.altitude !== undefined && (
                     <p><strong>Altitude:</strong> {location.altitude.toFixed(1)} m</p>
                   )}
@@ -360,7 +379,8 @@ export default function Map() {
               </Popup>
             </CircleMarker>
           );
-        })}
+        });
+        })()}
       </MapContainer>
     </div>
   );
